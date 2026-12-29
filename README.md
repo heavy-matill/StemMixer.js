@@ -1,4 +1,4 @@
-# Web Audio Mixer
+# StemMixer.js
 
 A standalone, framework-free TypeScript demo for loading, mixing, seeking, muting, panning, and metronome-counting audio tracks in the browser.
 
