@@ -1,0 +1,57 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #162033;
+  background: #edf1f7;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 760px;
+  margin: 3rem auto;
+  padding: 2rem;
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgb(26 39 70 / 12%);
+}
+
+textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0.5rem 0 1rem;
+  padding: 0.75rem;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  margin-right: 0.5rem;
+  padding: 0.55rem 0.8rem;
+}
+
+#timeline {
+  margin: 1.25rem 0;
+}
+
+#seek {
+  width: min(420px, 55%);
+  vertical-align: middle;
+}
+
+.track {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 1fr 1fr;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.75rem 0;
+  border-top: 1px solid #dde3ec;
+}
+
+.track input[type="range"] {
+  width: 100%;
+}

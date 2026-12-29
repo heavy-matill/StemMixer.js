@@ -1,0 +1,51 @@
+# Web Audio Mixer
+
+A standalone, framework-free TypeScript demo for loading, mixing, seeking, muting, panning, and metronome-counting audio tracks in the browser.
+
+## Run
+
+```bash
+npm install
+npm run dev
+```
+
+## API
+
+```ts
+import { AudioMixer } from "./src/audio-mixer";
+
+const mixer = new AudioMixer();
+await mixer.load([
+  "/drums.mp3",
+  "/bass.mp3",
+  "/vocals.mp3",
+], "Song name");
+
+await mixer.play();
+mixer.setTrackMuted(1, true);
+mixer.setTrackGain(2, 0.75);
+mixer.setTrackPan(2, 45);
+mixer.seek(32);
+mixer.pause();
+```
+
+Optional metronome maps use positions in seconds:
+
+```ts
+mixer.setTempos({ 0: 500_000 }); // 120 BPM
+mixer.setTimeSignatures({ 0: "4/4" });
+mixer.setMetronomeEnabled(true);
+mixer.setCountInEnabled(true);
+```
+
+Tempo values are microseconds per quarter note, matching MIDI tempo conventions.
+A tempo change keeps the current beat phase; a time signature change starts a new bar.
+
+## Timing
+
+Stems and metronome clicks are all scheduled on the `AudioContext` clock. JavaScript timers only
+queue clicks ahead of time, so main-thread jitter does not affect when they sound. The count-in is
+two bars and leads into the next beat of the song, including when resuming mid-bar.
+
+Stems must share the same start point in their audio files. Lossy encoders can add leading silence,
+so export all stems of a song with the same format and encoder settings.
