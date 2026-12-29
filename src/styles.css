@@ -42,7 +42,7 @@ textarea {
   resize: vertical;
 }
 
-button, input, textarea {
+button, input, select, textarea {
   font: inherit;
 }
 

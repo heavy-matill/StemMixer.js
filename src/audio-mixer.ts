@@ -4,10 +4,34 @@ export type MarkerMap = Record<number, string>;
 export type TempoMap = Record<number, number>;
 export type TimeSignatureMap = Record<number, string>;
 
+export const METRONOME_SOUNDS = {
+  click: { label: "Click", wave: "triangle", high: 1600, low: 1100, highEnd: 900, lowEnd: 600, sweep: 0.015, decay: 0.025, level: 1 },
+  woodblock: { label: "Woodblock", wave: "sine", high: 1000, low: 650, highEnd: 520, lowEnd: 350, sweep: 0.02, decay: 0.045, level: 1 },
+  electronic: { label: "Electronic", wave: "square", high: 1450, low: 980, highEnd: 1320, lowEnd: 880, sweep: 0.01, decay: 0.018, level: 0.55 },
+  beep: { label: "Beep", wave: "sine", high: 1000, low: 750, highEnd: 1000, lowEnd: 750, sweep: 0.015, decay: 0.075, level: 0.8 },
+} as const satisfies Record<string, {
+  label: string;
+  wave: OscillatorType;
+  high: number;
+  low: number;
+  highEnd: number;
+  lowEnd: number;
+  sweep: number;
+  decay: number;
+  level: number;
+}>;
+
+export type MetronomeSound = keyof typeof METRONOME_SOUNDS;
+
+export function isMetronomeSound(value: string): value is MetronomeSound {
+  return typeof value === "string" && Object.hasOwn(METRONOME_SOUNDS, value);
+}
+
 export interface MixerOptions {
   metronomeEnabled?: boolean;
   countInEnabled?: boolean;
   metronomeGain?: number;
+  metronomeSound?: MetronomeSound;
 }
 
 export interface MixerState {
@@ -29,6 +53,7 @@ export interface MixerState {
   metronomeEnabled: boolean;
   countInEnabled: boolean;
   metronomeGain: number;
+  metronomeSound: MetronomeSound;
 }
 
 type Listener = (state: MixerState) => void;
@@ -61,7 +86,7 @@ export class AudioMixer {
   private schedulerTimer: number | null = null;
   private master: GainNode;
   private metronome: GainNode;
-  private clicks = new Map<OscillatorNode, number>();
+  private clicks = new Map<OscillatorNode, { when: number; accent: boolean }>();
   private beatGrid: BeatGrid | null = null;
   private startOffset = 0;
   private scheduledUntil = 0;
@@ -70,6 +95,8 @@ export class AudioMixer {
   private loading: AbortController | null = null;
 
   constructor(options: MixerOptions = {}) {
+    const metronomeSound = options.metronomeSound ?? "click";
+    if (!isMetronomeSound(metronomeSound)) throw new RangeError(`Unknown metronome sound: ${metronomeSound}`);
     this.context = new AudioContext();
     this.master = this.context.createGain();
     this.master.connect(this.context.destination);
@@ -92,6 +119,7 @@ export class AudioMixer {
       metronomeEnabled: options.metronomeEnabled ?? true,
       countInEnabled: options.countInEnabled ?? true,
       metronomeGain: options.metronomeGain ?? 1,
+      metronomeSound,
     };
     this.metronome = this.context.createGain();
     this.metronome.gain.value = this.state.metronomeGain * 0.18;
@@ -239,6 +267,17 @@ export class AudioMixer {
   setMetronomeGain(gain: number): void {
     this.state.metronomeGain = gain;
     this.metronome.gain.setTargetAtTime(gain * 0.18, this.context.currentTime, SMOOTHING);
+    this.emit();
+  }
+
+  setMetronomeSound(sound: MetronomeSound): void {
+    if (!isMetronomeSound(sound)) throw new RangeError(`Unknown metronome sound: ${sound}`);
+    if (sound === this.state.metronomeSound) return;
+    this.state.metronomeSound = sound;
+    const now = this.context.currentTime;
+    const futureClicks = [...this.clicks.values()].filter(({ when }) => when >= now);
+    this.cancelClicks(now);
+    for (const { accent, when } of futureClicks) this.click(accent, when);
     this.emit();
   }
 
@@ -415,12 +454,13 @@ export class AudioMixer {
   private click(accent: boolean, when: number): void {
     const oscillator = this.context.createOscillator();
     const envelope = this.context.createGain();
-    oscillator.type = "triangle";
-    oscillator.frequency.setValueAtTime(accent ? 1600 : 1100, when);
-    oscillator.frequency.exponentialRampToValueAtTime(accent ? 900 : 600, when + 0.015);
+    const sound = METRONOME_SOUNDS[this.state.metronomeSound];
+    oscillator.type = sound.wave;
+    oscillator.frequency.setValueAtTime(accent ? sound.high : sound.low, when);
+    oscillator.frequency.exponentialRampToValueAtTime(accent ? sound.highEnd : sound.lowEnd, when + sound.sweep);
     envelope.gain.setValueAtTime(0, when);
-    envelope.gain.linearRampToValueAtTime(1, when + 0.0005);
-    envelope.gain.exponentialRampToValueAtTime(0.001, when + 0.025);
+    envelope.gain.linearRampToValueAtTime(sound.level, when + 0.0005);
+    envelope.gain.exponentialRampToValueAtTime(0.001, when + sound.decay);
     oscillator.connect(envelope);
     envelope.connect(this.metronome);
     oscillator.onended = () => {
@@ -428,12 +468,12 @@ export class AudioMixer {
       this.clicks.delete(oscillator);
     };
     oscillator.start(when);
-    oscillator.stop(when + 0.026);
-    this.clicks.set(oscillator, when);
+    oscillator.stop(when + sound.decay + 0.001);
+    this.clicks.set(oscillator, { when, accent });
   }
 
   private cancelClicks(from = 0): void {
-    for (const [oscillator, when] of this.clicks) {
+    for (const [oscillator, { when }] of this.clicks) {
       if (when < from) continue;
       oscillator.stop();
       oscillator.disconnect();

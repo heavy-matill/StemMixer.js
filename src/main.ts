@@ -1,5 +1,5 @@
 import "./styles.css";
-import { AudioMixer, type MixerState } from "./audio-mixer";
+import { AudioMixer, isMetronomeSound, METRONOME_SOUNDS, type MixerState } from "./audio-mixer";
 import { readMaps } from "./song-maps";
 
 const mixer = new AudioMixer();
@@ -18,6 +18,7 @@ const tracks = document.querySelector<HTMLDivElement>("#tracks")!;
 const markers = document.querySelector<HTMLDivElement>("#markers")!;
 const metronomeEnabled = document.querySelector<HTMLInputElement>("#metronome-enabled")!;
 const countInEnabled = document.querySelector<HTMLInputElement>("#count-in-enabled")!;
+const metronomeSound = document.querySelector<HTMLSelectElement>("#metronome-sound")!;
 const metronomeGain = document.querySelector<HTMLInputElement>("#metronome-gain")!;
 const metronomeGainValue = document.querySelector<HTMLOutputElement>("#metronome-gain-value")!;
 const mapsForm = document.querySelector<HTMLFormElement>("#maps-form")!;
@@ -32,6 +33,10 @@ let loadId = 0;
 let demoUrls: string[] = [];
 let renderedTracks = "";
 let renderedMarkers = "";
+
+for (const [value, sound] of Object.entries(METRONOME_SOUNDS)) {
+  metronomeSound.add(new Option(sound.label, value));
+}
 
 function formatTime(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
@@ -54,6 +59,7 @@ function render(state: MixerState): void {
   timeLabel.textContent = `${formatTime(state.playTime)} / ${formatTime(state.duration)}`;
   metronomeEnabled.checked = state.metronomeEnabled;
   countInEnabled.checked = state.countInEnabled;
+  metronomeSound.value = state.metronomeSound;
   metronomeGain.value = String(state.metronomeGain);
   metronomeGainValue.value = `${Math.round(state.metronomeGain * 100)}%`;
 
@@ -230,6 +236,10 @@ rewindButton.addEventListener("click", () => mixer.rewind());
 seekInput.addEventListener("input", () => mixer.seek(Number(seekInput.value) / 100 * mixer.snapshot().duration));
 metronomeEnabled.addEventListener("change", () => mixer.setMetronomeEnabled(metronomeEnabled.checked));
 countInEnabled.addEventListener("change", () => mixer.setCountInEnabled(countInEnabled.checked));
+metronomeSound.addEventListener("change", () => {
+  if (!isMetronomeSound(metronomeSound.value)) throw new Error("Unknown metronome sound.");
+  mixer.setMetronomeSound(metronomeSound.value);
+});
 metronomeGain.addEventListener("input", () => mixer.setMetronomeGain(Number(metronomeGain.value)));
 window.addEventListener("pagehide", (event) => {
   if (event.persisted) return;

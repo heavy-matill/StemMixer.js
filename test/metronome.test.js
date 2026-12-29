@@ -80,8 +80,43 @@ test("synthesizes timed, accented clicks and cancels them when disabled", async 
       assert.ok(envelope[1].value > envelope[2].value);
       assert.ok(oscillator.stopTime - oscillator.startTime < 0.05);
     }
+
+    const initial = oscillators.slice();
+    mixer.context.currentTime = initial[1].startTime + 0.01;
+    const futureTimes = initial.slice(2).map((oscillator) => oscillator.startTime);
+    const sounds = new Set();
+    let previous = initial;
+    for (const sound of ["woodblock", "electronic", "beep", "click"]) {
+      const before = oscillators.length;
+      mixer.setMetronomeSound(sound);
+      const replacements = oscillators.slice(before);
+      assert.equal(mixer.snapshot().metronomeSound, sound);
+      assert.deepEqual(replacements.map((oscillator) => oscillator.startTime), futureTimes);
+      assert.ok(previous.slice(previous === initial ? 2 : 0).every((oscillator) => oscillator.stopTime === undefined));
+      assert.ok(replacements[2].frequency.events[0].value > replacements[3].frequency.events[0].value);
+      sounds.add(`${replacements[0].type}:${replacements[0].frequency.events[0].value}:${replacements[0].stopTime - replacements[0].startTime}`);
+      previous = replacements;
+    }
+    assert.equal(sounds.size, 4);
+    assert.throws(() => mixer.setMetronomeSound("invalid"), /Unknown metronome sound/);
+    assert.equal(mixer.snapshot().metronomeSound, "click");
     mixer.setMetronomeEnabled(false);
     assert.ok(oscillators.every((oscillator) => oscillator.stopTime === undefined));
+
+    mixer.pause();
+    mixer.setCountInEnabled(false);
+    mixer.setMetronomeSound("beep");
+    mixer.setMetronomeEnabled(true);
+    const beforePlayback = oscillators.length;
+    await mixer.play();
+    const playbackClicks = oscillators.slice(beforePlayback);
+    assert.ok(playbackClicks.length > 0);
+    assert.equal(playbackClicks[0].startTime, sources.at(-1).startTime);
+    mixer.setMetronomeSound("woodblock");
+    assert.deepEqual(
+      oscillators.slice(beforePlayback + playbackClicks.length).map((oscillator) => oscillator.startTime),
+      playbackClicks.map((oscillator) => oscillator.startTime),
+    );
   } finally {
     mixer.destroy();
     Object.assign(globalThis, originals);
