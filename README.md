@@ -9,6 +9,18 @@ npm install
 npm run dev
 ```
 
+Choose **Load demo song** to try two generated stems at 120 BPM, or enter audio URLs (one per line)
+and select **Load URLs**. Remote audio servers must allow CORS.
+
+The demo exposes playback, seeking and rewind; track mute, gain and pan; metronome
+enable, click volume and a two-bar count-in; and editable marker, tempo and time-signature
+maps. Click a marker to seek to it. Map entries use `seconds = value`, one per line;
+tempo values in the demo are quarter-note BPM. The default 120 BPM map is already
+applied; edit and apply maps even during playback. Changes to
+the count-in setting take effect on the next play or seek.
+
+Run `npm test` for the map-validation tests.
+
 ## API
 
 ```ts
