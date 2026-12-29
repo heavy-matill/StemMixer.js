@@ -1,6 +1,8 @@
 import "./styles.css";
+import "./styled-controls.css";
 import { AudioMixer, isMetronomeSound, METRONOME_SOUNDS, type MixerState } from "./audio-mixer";
 import { readMaps } from "./song-maps";
+import { mountStyledControls } from "./styled-controls";
 
 const mixer = new AudioMixer();
 const urlsInput = document.querySelector<HTMLTextAreaElement>("#urls")!;
@@ -8,6 +10,8 @@ const mediaTitle = document.querySelector<HTMLInputElement>("#media-title")!;
 const mediaArtist = document.querySelector<HTMLInputElement>("#media-artist")!;
 const mediaControls = document.querySelector<HTMLInputElement>("#media-controls")!;
 const showWaveforms = document.querySelector<HTMLInputElement>("#show-waveforms")!;
+const showStyledControls = document.querySelector<HTMLInputElement>("#show-styled-controls")!;
+const styledControlsHost = document.querySelector<HTMLDivElement>("#styled-controls")!;
 const loadButton = document.querySelector<HTMLButtonElement>("#load")!;
 const demoButton = document.querySelector<HTMLButtonElement>("#demo")!;
 const loading = document.querySelector<HTMLParagraphElement>("#loading")!;
@@ -40,6 +44,7 @@ let loadId = 0;
 let demoUrls: string[] = [];
 let renderedTracks = "";
 let renderedMarkers = "";
+let unmountStyledControls: (() => void) | null = null;
 
 for (const [value, sound] of Object.entries(METRONOME_SOUNDS)) {
   metronomeSound.add(new Option(sound.label, value));
@@ -282,6 +287,16 @@ countInEnabled.addEventListener("change", () => mixer.setCountInEnabled(countInE
 compoundMeter.addEventListener("change", () => mixer.setCompoundMeter(compoundMeter.checked));
 showWaveforms.addEventListener("change", () => render(mixer.snapshot()));
 showTimelineMarkers.addEventListener("change", () => render(mixer.snapshot()));
+showStyledControls.addEventListener("change", () => {
+  if (showStyledControls.checked) {
+    unmountStyledControls = mountStyledControls(styledControlsHost, mixer, {
+      trackName: (name, index, url) => url === demoUrls[index] ? ["Drums", "Bass"][index] : name,
+    });
+  } else {
+    unmountStyledControls?.();
+    unmountStyledControls = null;
+  }
+});
 mediaControls.addEventListener("change", () => {
   try {
     mixer.setMediaSessionControls(mediaControls.checked);
@@ -298,6 +313,7 @@ metronomeSound.addEventListener("change", () => {
 metronomeGain.addEventListener("input", () => mixer.setMetronomeGain(Number(metronomeGain.value)));
 window.addEventListener("pagehide", (event) => {
   if (event.persisted) return;
+  unmountStyledControls?.();
   for (const url of demoUrls) URL.revokeObjectURL(url);
   mixer.destroy();
 });

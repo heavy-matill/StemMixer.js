@@ -23,6 +23,8 @@ Optional checkboxes show per-track waveforms and timeline markers, enable system
 controls, or group compound eighth-note meters into dotted-quarter beats. Media title
 and artist fields apply when loading tracks. Waveforms are generated only when shown;
 each waveform spans its own track duration.
+Select **Show brass-style controls** to add the optional compact transport, timeline markers,
+and mix panel alongside the standard controls.
 
 Run `npm test` for the automated tests.
 
@@ -45,6 +47,20 @@ mixer.setTrackPan(2, 45);
 mixer.seek(32);
 mixer.pause();
 ```
+
+The framework-free styled controls are optional and can be mounted on any element:
+
+```ts
+import { mountStyledControls } from "./src/styled-controls";
+import "./src/styled-controls.css";
+
+const unmount = mountStyledControls(document.getElementById("player")!, mixer);
+// Later: unmount(); // Removes the view and its mixer subscription, without stopping playback.
+```
+
+The view follows the mixer's current state; load tracks and configure markers using the mixer API.
+Its accent color can be customized with the `--sm-accent` CSS property. To customize track
+labels, pass `{ trackName: (name, index, url) => ... }` as the third argument.
 
 Waveform peaks can be requested on demand after loading:
 
