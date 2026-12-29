@@ -22,6 +22,22 @@ function iconButton(label: string, icon: string): HTMLButtonElement {
   return button;
 }
 
+function addMarkerLabel(marker: HTMLButtonElement, name: string): void {
+  const label = element("span", "sm-controls__marker-label");
+  if (name.length === 1 || /[A-Z](\s|:)/.test(name)) {
+    label.textContent = name[0];
+  } else if (/[A-Z][0-9]/.test(name)) {
+    label.textContent = name[0];
+    label.append(element("sub", "", name[1]));
+  } else if (/^[^\u0000-\u00ff]/.test(name)) {
+    label.textContent = name.slice(0, 2);
+  } else {
+    return;
+  }
+  label.setAttribute("aria-hidden", "true");
+  marker.append(label);
+}
+
 interface TrackControls {
   enabled: HTMLInputElement;
   gain: HTMLInputElement;
@@ -181,9 +197,10 @@ export function mountStyledControls(
         .filter(({ time }) => Number.isFinite(time) && time >= 0 && time <= state.duration)
         .sort((a, b) => a.time - b.time) : [];
       markerRail.replaceChildren(...entries.map(({ time, name }) => {
-        const marker = iconButton(`Seek to ${name} at ${formatTime(time)}`, "\u25c6");
+        const marker = iconButton(`Seek to ${name} at ${formatTime(time)}`, "");
         marker.className = "sm-controls__marker";
         marker.style.left = `${time / state.duration * 100}%`;
+        addMarkerLabel(marker, name);
         marker.addEventListener("click", () => mixer.seek(time));
         return marker;
       }));

@@ -117,6 +117,17 @@ test("styled controls follow the mixer, forward actions, and clean up", async ()
     update({ urls: ["b.wav"], names: ["B"] });
     assert.equal(byClass("sm-controls__tracks").children.length, 1);
     assert.equal(byClass("sm-controls__track").children[1].textContent, "Volume: B");
+
+    update({ markers: { 0: "A", 1: "B: Verse", 2: "C2", 3: "\u2316 Coda", 4: "Intro" } });
+    const markers = byClass("sm-controls__markers").children;
+    assert.equal(markers[0].children[0].textContent, "A");
+    assert.equal(markers[1].children[0].textContent, "B");
+    assert.equal(markers[2].children[0].textContent, "C");
+    assert.equal(markers[2].children[0].children[0].tagName, "sub");
+    assert.equal(markers[2].children[0].children[0].textContent, "2");
+    assert.equal(markers[3].children[0].textContent, "\u2316 ");
+    assert.equal(markers[4].children.length, 0);
+    assert.equal(markers[4].title, "Seek to Intro at 0:04");
     unmount();
     assert.equal(host.children.length, 0);
     assert.equal(listener, undefined);
