@@ -415,11 +415,12 @@ export class AudioMixer {
   private click(accent: boolean, when: number): void {
     const oscillator = this.context.createOscillator();
     const envelope = this.context.createGain();
-    oscillator.frequency.value = accent ? 900 : 600;
+    oscillator.type = "triangle";
+    oscillator.frequency.setValueAtTime(accent ? 1600 : 1100, when);
+    oscillator.frequency.exponentialRampToValueAtTime(accent ? 900 : 600, when + 0.015);
     envelope.gain.setValueAtTime(0, when);
-    envelope.gain.linearRampToValueAtTime(1, when + 0.001);
-    envelope.gain.setValueAtTime(1, when + 0.03);
-    envelope.gain.linearRampToValueAtTime(0, when + 0.04);
+    envelope.gain.linearRampToValueAtTime(1, when + 0.0005);
+    envelope.gain.exponentialRampToValueAtTime(0.001, when + 0.025);
     oscillator.connect(envelope);
     envelope.connect(this.metronome);
     oscillator.onended = () => {
@@ -427,7 +428,7 @@ export class AudioMixer {
       this.clicks.delete(oscillator);
     };
     oscillator.start(when);
-    oscillator.stop(when + 0.04);
+    oscillator.stop(when + 0.026);
     this.clicks.set(oscillator, when);
   }
 

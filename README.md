@@ -57,7 +57,9 @@ A tempo change keeps the current beat phase; a time signature change starts a ne
 
 Stems and metronome clicks are all scheduled on the `AudioContext` clock. JavaScript timers only
 queue clicks ahead of time, so main-thread jitter does not affect when they sound. The count-in is
-two bars and leads into the next beat of the song, including when resuming mid-bar.
+two bars and leads into the next beat of the song, including when resuming mid-bar. Clicks are
+synthesized in the browser, with a higher-pitched sound on the first beat; no metronome audio
+files are required.
 
 Stems must share the same start point in their audio files. Lossy encoders can add leading silence,
 so export all stems of a song with the same format and encoder settings.
