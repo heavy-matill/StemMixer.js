@@ -32,6 +32,8 @@ export interface MixerOptions {
   countInEnabled?: boolean;
   metronomeGain?: number;
   metronomeSound?: MetronomeSound;
+  compoundMeter?: boolean;
+  mediaSessionControls?: boolean;
 }
 
 export interface MixerState {
@@ -54,6 +56,7 @@ export interface MixerState {
   countInEnabled: boolean;
   metronomeGain: number;
   metronomeSound: MetronomeSound;
+  compoundMeter: boolean;
 }
 
 type Listener = (state: MixerState) => void;
@@ -76,6 +79,7 @@ interface Track {
 }
 
 export class AudioMixer {
+  private static mediaSessionOwner: AudioMixer | null = null;
   readonly context: AudioContext;
   private state: MixerState;
   private tracks: Track[] = [];
@@ -93,11 +97,14 @@ export class AudioMixer {
   // Bumped whenever the transport changes, so a pending play() knows it was superseded.
   private transportId = 0;
   private loading: AbortController | null = null;
+  private mediaSessionControls: boolean;
+  private metadata: MediaMetadataInit = {};
 
   constructor(options: MixerOptions = {}) {
     const metronomeSound = options.metronomeSound ?? "click";
     if (!isMetronomeSound(metronomeSound)) throw new RangeError(`Unknown metronome sound: ${metronomeSound}`);
     this.context = new AudioContext();
+    this.mediaSessionControls = options.mediaSessionControls ?? false;
     this.master = this.context.createGain();
     this.master.connect(this.context.destination);
     this.state = {
@@ -120,6 +127,7 @@ export class AudioMixer {
       countInEnabled: options.countInEnabled ?? true,
       metronomeGain: options.metronomeGain ?? 1,
       metronomeSound,
+      compoundMeter: options.compoundMeter ?? false,
     };
     this.metronome = this.context.createGain();
     this.metronome.gain.value = this.state.metronomeGain * 0.18;
@@ -144,11 +152,12 @@ export class AudioMixer {
   async load(
     urls: string[],
     sourceId = "",
-    maps: { markers?: MarkerMap; tempos?: TempoMap; timeSignatures?: TimeSignatureMap } = {}
+    maps: { markers?: MarkerMap; tempos?: TempoMap; timeSignatures?: TimeSignatureMap; metadata?: MediaMetadataInit } = {}
   ): Promise<void> {
     this.loading?.abort();
     const loading = new AbortController();
     this.loading = loading;
+    this.metadata = maps.metadata ?? {};
     this.stop(0);
     for (const track of this.tracks) {
       track.gain.disconnect();
@@ -211,7 +220,31 @@ export class AudioMixer {
     this.state.loadingProgress = 1;
     this.state.duration = Math.max(0, ...buffers.map((buffer) => buffer.duration));
     this.updateMediaMetadata();
+    if (this.mediaSessionControls) this.registerMediaSessionControls();
     this.emit();
+  }
+
+  /** Peak absolute amplitude per bin, across all channels of a loaded track. */
+  getTrackWaveform(index: number, bins: number): Float32Array {
+    if (!Number.isInteger(index) || index < 0 || index >= this.tracks.length) {
+      throw new RangeError("Track index is not loaded.");
+    }
+    if (!Number.isInteger(bins) || bins < 1 || bins > 4096) {
+      throw new RangeError("Waveform bin count must be an integer between 1 and 4096.");
+    }
+    const buffer = this.tracks[index].buffer;
+    const peaks = new Float32Array(bins);
+    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+      const samples = buffer.getChannelData(channel);
+      for (let bin = 0; bin < bins; bin++) {
+        const start = Math.floor(bin * samples.length / bins);
+        const end = Math.min(samples.length, Math.max(start + 1, Math.floor((bin + 1) * samples.length / bins)));
+        for (let sample = start; sample < end; sample++) {
+          peaks[bin] = Math.max(peaks[bin], Math.abs(samples[sample]));
+        }
+      }
+    }
+    return peaks;
   }
 
   private createNames(urls: string[]): string[] {
@@ -281,6 +314,20 @@ export class AudioMixer {
     this.emit();
   }
 
+  setCompoundMeter(enabled: boolean): void {
+    if (this.state.compoundMeter === enabled) return;
+    this.state.compoundMeter = enabled;
+    this.rebuildBeatGrid();
+    this.emit();
+  }
+
+  setMediaSessionControls(enabled: boolean): void {
+    if (enabled && !("mediaSession" in navigator)) throw new Error("Media-session controls are not supported.");
+    this.mediaSessionControls = enabled;
+    if (enabled && this.tracks.length) this.registerMediaSessionControls();
+    if (!enabled) this.unregisterMediaSessionControls();
+  }
+
   async play(offset = this.pausedAt): Promise<void> {
     if (!this.tracks.length) return;
     const transportId = ++this.transportId;
@@ -341,7 +388,9 @@ export class AudioMixer {
   seek(offset: number): void {
     const wasPlaying = this.state.playing;
     this.stop(offset);
-    if (wasPlaying) void this.play(offset);
+    if (wasPlaying) {
+      void this.play(offset).catch((error: unknown) => console.error("Playback after seeking failed:", error));
+    }
   }
 
   rewind(): void {
@@ -426,7 +475,7 @@ export class AudioMixer {
   };
 
   private rebuildBeatGrid(): void {
-    this.beatGrid = BeatGrid.create(this.state.tempos, this.state.timeSignatures);
+    this.beatGrid = BeatGrid.create(this.state.tempos, this.state.timeSignatures, this.state.compoundMeter);
     this.rescheduleClicks();
   }
 
@@ -483,7 +532,28 @@ export class AudioMixer {
 
   private updateMediaMetadata(): void {
     if (!("mediaSession" in navigator)) return;
-    navigator.mediaSession.metadata = new MediaMetadata({ title: this.state.sourceId || "Unknown title" });
+    navigator.mediaSession.metadata = new MediaMetadata({ title: this.state.sourceId || "Unknown title", ...this.metadata });
+  }
+
+  private registerMediaSessionControls(): void {
+    if (!("mediaSession" in navigator)) return;
+    const session = navigator.mediaSession;
+    session.setActionHandler("play", () => {
+      void this.play().catch((error: unknown) => console.error("Media-session playback failed:", error));
+    });
+    session.setActionHandler("pause", () => this.pause());
+    session.setActionHandler("seekto", (details) => {
+      if (details.seekTime !== undefined) this.seek(details.seekTime);
+    });
+    AudioMixer.mediaSessionOwner = this;
+  }
+
+  private unregisterMediaSessionControls(): void {
+    if (AudioMixer.mediaSessionOwner !== this || !("mediaSession" in navigator)) return;
+    for (const action of ["play", "pause", "seekto"] as const) {
+      navigator.mediaSession.setActionHandler(action, null);
+    }
+    AudioMixer.mediaSessionOwner = null;
   }
 
   private updateMediaPlayback(state: MediaSessionPlaybackState): void {
@@ -502,6 +572,7 @@ export class AudioMixer {
     this.loading?.abort();
     this.stop();
     this.listeners.clear();
+    this.unregisterMediaSessionControls();
     if (this.context.state !== "closed") void this.context.close();
   }
 }

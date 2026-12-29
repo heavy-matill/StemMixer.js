@@ -5,6 +5,7 @@ import { createServer } from "vite";
 const server = await createServer({ server: { middlewareMode: true, ws: false }, appType: "custom" });
 after(() => server.close());
 const { AudioMixer } = await server.ssrLoadModule("/src/audio-mixer.ts");
+const { BeatGrid } = await server.ssrLoadModule("/src/beat-grid.ts");
 
 class AudioParamMock {
   value = 0;
@@ -121,5 +122,96 @@ test("synthesizes timed, accented clicks and cancels them when disabled", async 
     mixer.destroy();
     Object.assign(globalThis, originals);
     if (!navigatorDescriptor) delete globalThis.navigator;
+  }
+});
+
+test("compound meter groups eighth notes only when enabled", () => {
+  const tempos = { 0: 500000 };
+  const signatures = { 0: "6/8", 3: "4/4" };
+  const normal = BeatGrid.create(tempos, signatures);
+  const grouped = BeatGrid.create(tempos, signatures, true);
+  assert.deepEqual(normal.beatsBetween(0, 1.5).map((beat) => beat.time), [0, 0.25, 0.5, 0.75, 1, 1.25]);
+  assert.deepEqual(grouped.beatsBetween(0, 3).map((beat) => [beat.time, beat.accent]), [
+    [0, true], [0.75, false], [1.5, true], [2.25, false],
+  ]);
+  assert.deepEqual(grouped.beatsBetween(3, 4).map((beat) => beat.time), [3, 3.5]);
+  assert.equal(grouped.countIn(0, 2).length, 4);
+});
+
+test("waveforms use peak amplitudes across channels on demand", async () => {
+  const originals = { AudioContext: globalThis.AudioContext, fetch: globalThis.fetch };
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  globalThis.AudioContext = ContextMock;
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+  Object.defineProperty(globalThis, "navigator", { value: {}, configurable: true });
+  const mixer = new AudioMixer();
+  let reads = 0;
+  const channels = [new Float32Array([0.1, -0.5, 0.2, 0]), new Float32Array([0.2, 0.1, -0.8, 0.3])];
+  mixer.context.decodeAudioData = async () => ({
+    duration: 1, numberOfChannels: 2,
+    getChannelData(index) { reads++; return channels[index]; },
+  });
+  try {
+    await mixer.load(["track.wav"]);
+    assert.equal(reads, 0);
+    const peaks = mixer.getTrackWaveform(0, 2);
+    assert.ok(Math.abs(peaks[0] - 0.5) < 1e-6);
+    assert.ok(Math.abs(peaks[1] - 0.8) < 1e-6);
+    assert.equal(mixer.getTrackWaveform(0, 8).length, 8);
+    assert.throws(() => mixer.getTrackWaveform(1, 2), RangeError);
+    assert.throws(() => mixer.getTrackWaveform(0, 0), RangeError);
+    assert.throws(() => mixer.getTrackWaveform(0, 4097), RangeError);
+  } finally {
+    mixer.destroy();
+    Object.assign(globalThis, originals);
+    if (navigatorDescriptor) Object.defineProperty(globalThis, "navigator", navigatorDescriptor);
+    else delete globalThis.navigator;
+  }
+});
+
+test("media controls are opt-in, route actions, and do not clear a newer owner's handlers", async () => {
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const originals = { AudioContext: globalThis.AudioContext, fetch: globalThis.fetch, MediaMetadata: globalThis.MediaMetadata };
+  const handlers = {};
+  const mediaSession = {
+    setActionHandler(action, handler) { handlers[action] = handler; },
+    setPositionState() {},
+  };
+  Object.defineProperty(globalThis, "navigator", { value: { mediaSession }, configurable: true });
+  globalThis.AudioContext = ContextMock;
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+  globalThis.MediaMetadata = class { constructor(values) { Object.assign(this, values); } };
+  const first = new AudioMixer();
+  const second = new AudioMixer({ mediaSessionControls: true });
+  try {
+    await first.load(["first.wav"], "First", { metadata: { artist: "Artist", title: "Title" } });
+    assert.deepEqual(handlers, {});
+    assert.equal(mediaSession.metadata.artist, "Artist");
+    assert.equal(mediaSession.metadata.title, "Title");
+    first.setMediaSessionControls(true);
+    assert.equal(typeof handlers.play, "function");
+    let played = false;
+    let paused = false;
+    first.play = async () => { played = true; };
+    first.pause = () => { paused = true; };
+    handlers.play();
+    handlers.pause();
+    assert.equal(played, true);
+    assert.equal(paused, true);
+    handlers.seekto({ seekTime: 3 });
+    assert.equal(first.snapshot().playTime, 3);
+    await second.load(["second.wav"]);
+    const secondPlay = handlers.play;
+    first.destroy();
+    assert.equal(handlers.play, secondPlay);
+    second.setMediaSessionControls(false);
+    assert.equal(handlers.play, null);
+    assert.equal(handlers.pause, null);
+    assert.equal(handlers.seekto, null);
+  } finally {
+    second.destroy();
+    Object.assign(globalThis, originals);
+    if (navigatorDescriptor) Object.defineProperty(globalThis, "navigator", navigatorDescriptor);
+    else delete globalThis.navigator;
   }
 });

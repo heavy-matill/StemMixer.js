@@ -19,7 +19,12 @@ tempo values in the demo are quarter-note BPM. The default 120 BPM map is alread
 applied; edit and apply maps even during playback. Changes to
 the count-in setting take effect on the next play or seek.
 
-Run `npm test` for the map-validation tests.
+Optional checkboxes show per-track waveforms and timeline markers, enable system media
+controls, or group compound eighth-note meters into dotted-quarter beats. Media title
+and artist fields apply when loading tracks. Waveforms are generated only when shown;
+each waveform spans its own track duration.
+
+Run `npm test` for the automated tests.
 
 ## API
 
@@ -41,6 +46,18 @@ mixer.seek(32);
 mixer.pause();
 ```
 
+Waveform peaks can be requested on demand after loading:
+
+```ts
+const peaks = mixer.getTrackWaveform(0, 600); // peak absolute amplitude across channels
+```
+
+The bin count must be an integer from 1 to 4096. To opt in to system media
+controls, use `new AudioMixer({ mediaSessionControls: true })` or
+`mixer.setMediaSessionControls(true)`. Pass `metadata: { title, artist, album, artwork }`
+in the third argument to `load`; supported fields follow `MediaMetadataInit`. Call
+`destroy()` when finished to release the controls. System controls require browser support.
+
 Optional metronome maps use positions in seconds:
 
 ```ts
@@ -49,10 +66,12 @@ mixer.setTimeSignatures({ 0: "4/4" });
 mixer.setMetronomeEnabled(true);
 mixer.setCountInEnabled(true);
 mixer.setMetronomeSound("woodblock"); // also: "click", "electronic", "beep"
+mixer.setCompoundMeter(true); // group 3/8, 6/8, 9/8, 12/8, etc. in threes
 ```
 
 Tempo values are microseconds per quarter note, matching MIDI tempo conventions.
 A tempo change keeps the current beat phase; a time signature change starts a new bar.
+Compound grouping is off by default and affects both playback clicks and the next count-in.
 
 ## Timing
 

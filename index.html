@@ -16,12 +16,18 @@
         <h2 id="load-heading">Tracks</h2>
         <label for="urls">Audio URLs <span class="hint">(one per line; remote servers must allow CORS)</span></label>
         <textarea id="urls" rows="3" placeholder="https://example.com/drums.mp3&#10;https://example.com/bass.mp3"></textarea>
+        <label for="media-title">Media title (optional)</label>
+        <input id="media-title" type="text" />
+        <label for="media-artist">Artist (optional)</label>
+        <input id="media-artist" type="text" />
+        <label><input id="media-controls" type="checkbox" /> Enable system media controls</label>
         <div class="buttons">
           <button id="load" type="button">Load URLs</button>
           <button id="demo" type="button">Load demo song</button>
         </div>
         <p id="loading" role="status" aria-live="polite">No tracks loaded.</p>
         <p id="error" role="alert"></p>
+        <label><input id="show-waveforms" type="checkbox" /> Show track waveforms</label>
         <div id="tracks"></div>
       </section>
 
@@ -36,12 +42,16 @@
           </div>
           <label for="seek">Song position</label>
           <div class="position">
-            <input id="seek" type="range" min="0" max="100" step="0.01" value="0" />
+            <div class="seek-container">
+              <input id="seek" type="range" min="0" max="100" step="0.01" value="0" />
+              <div id="timeline-markers" aria-label="Timeline markers" hidden></div>
+            </div>
             <output id="time" for="seek" aria-live="off">0:00 / 0:00</output>
           </div>
         </div>
         <h3>Markers</h3>
         <p class="hint">Select a marker to seek to it.</p>
+        <label><input id="show-timeline-markers" type="checkbox" /> Show markers on timeline</label>
         <div id="markers" class="buttons"></div>
       </section>
 
@@ -50,6 +60,7 @@
         <div class="metronome-controls">
           <label><input id="metronome-enabled" type="checkbox" /> Enable metronome</label>
           <label><input id="count-in-enabled" type="checkbox" /> Two-bar count-in</label>
+          <label><input id="compound-meter" type="checkbox" /> Group compound eighth-note beats</label>
           <label for="metronome-sound">Sound
             <select id="metronome-sound"></select>
           </label>

@@ -4,6 +4,10 @@ import { readMaps } from "./song-maps";
 
 const mixer = new AudioMixer();
 const urlsInput = document.querySelector<HTMLTextAreaElement>("#urls")!;
+const mediaTitle = document.querySelector<HTMLInputElement>("#media-title")!;
+const mediaArtist = document.querySelector<HTMLInputElement>("#media-artist")!;
+const mediaControls = document.querySelector<HTMLInputElement>("#media-controls")!;
+const showWaveforms = document.querySelector<HTMLInputElement>("#show-waveforms")!;
 const loadButton = document.querySelector<HTMLButtonElement>("#load")!;
 const demoButton = document.querySelector<HTMLButtonElement>("#demo")!;
 const loading = document.querySelector<HTMLParagraphElement>("#loading")!;
@@ -16,8 +20,11 @@ const seekInput = document.querySelector<HTMLInputElement>("#seek")!;
 const timeLabel = document.querySelector<HTMLOutputElement>("#time")!;
 const tracks = document.querySelector<HTMLDivElement>("#tracks")!;
 const markers = document.querySelector<HTMLDivElement>("#markers")!;
+const timelineMarkers = document.querySelector<HTMLDivElement>("#timeline-markers")!;
+const showTimelineMarkers = document.querySelector<HTMLInputElement>("#show-timeline-markers")!;
 const metronomeEnabled = document.querySelector<HTMLInputElement>("#metronome-enabled")!;
 const countInEnabled = document.querySelector<HTMLInputElement>("#count-in-enabled")!;
+const compoundMeter = document.querySelector<HTMLInputElement>("#compound-meter")!;
 const metronomeSound = document.querySelector<HTMLSelectElement>("#metronome-sound")!;
 const metronomeGain = document.querySelector<HTMLInputElement>("#metronome-gain")!;
 const metronomeGainValue = document.querySelector<HTMLOutputElement>("#metronome-gain-value")!;
@@ -59,15 +66,16 @@ function render(state: MixerState): void {
   timeLabel.textContent = `${formatTime(state.playTime)} / ${formatTime(state.duration)}`;
   metronomeEnabled.checked = state.metronomeEnabled;
   countInEnabled.checked = state.countInEnabled;
+  compoundMeter.checked = state.compoundMeter;
   metronomeSound.value = state.metronomeSound;
   metronomeGain.value = String(state.metronomeGain);
   metronomeGainValue.value = `${Math.round(state.metronomeGain * 100)}%`;
 
-  const trackKey = JSON.stringify([state.sourceId, state.urls]);
+  const trackKey = JSON.stringify([state.sourceId, state.urls, ready, showWaveforms.checked]);
   if (trackKey !== renderedTracks) {
     renderedTracks = trackKey;
     tracks.replaceChildren(...state.names.map((name, index) =>
-      createTrackRow(state.urls[index] === demoUrls[index] ? ["Drums", "Bass"][index] : name, index)
+      createTrackRow(state.urls[index] === demoUrls[index] ? ["Drums", "Bass"][index] : name, index, ready && showWaveforms.checked)
     ));
   }
   Array.from(tracks.children).forEach((row, index) => {
@@ -77,7 +85,7 @@ function render(state: MixerState): void {
     panInput.value = String(state.pans[index]);
   });
 
-  const markerKey = JSON.stringify([state.markers, state.duration, ready]);
+  const markerKey = JSON.stringify([state.markers, state.duration, ready, showTimelineMarkers.checked]);
   if (markerKey !== renderedMarkers) {
     renderedMarkers = markerKey;
     const entries = Object.entries(state.markers).sort(([a], [b]) => Number(a) - Number(b));
@@ -92,10 +100,24 @@ function render(state: MixerState): void {
       return button;
     }));
     if (!entries.length) markers.textContent = "No markers.";
+    timelineMarkers.hidden = !showTimelineMarkers.checked || !ready;
+    timelineMarkers.replaceChildren(...(ready ? entries : [])
+      .filter(([time]) => Number(time) >= 0 && Number(time) <= state.duration)
+      .map(([time, name]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "timeline-marker";
+        button.style.left = `${Number(time) / state.duration * 100}%`;
+        button.textContent = "|";
+        button.title = `${name} (${formatTime(Number(time))})`;
+        button.setAttribute("aria-label", `Seek to ${name} at ${formatTime(Number(time))}`);
+        button.addEventListener("click", () => mixer.seek(Number(time)));
+        return button;
+      }));
   }
 }
 
-function createTrackRow(name: string, index: number): HTMLDivElement {
+function createTrackRow(name: string, index: number, waveform: boolean): HTMLDivElement {
   const row = document.createElement("div");
   row.className = "track";
 
@@ -125,6 +147,23 @@ function createTrackRow(name: string, index: number): HTMLDivElement {
   pan.append(panInput);
 
   row.append(mute, gain, pan);
+  if (waveform) {
+    const canvas = document.createElement("canvas");
+    canvas.className = "waveform";
+    canvas.width = 600;
+    canvas.height = 56;
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", `Waveform for ${name}`);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not display track waveform.");
+    context.fillStyle = "#3763a5";
+    const peaks = mixer.getTrackWaveform(index, canvas.width);
+    peaks.forEach((peak, x) => {
+      const height = Math.max(1, Math.min(1, peak) * canvas.height);
+      context.fillRect(x, (canvas.height - height) / 2, 1, height);
+    });
+    row.append(canvas);
+  }
   return row;
 }
 
@@ -180,6 +219,10 @@ async function loadTracks(urls: string[], newDemoUrls: string[] = []): Promise<v
       tempos: state.tempos,
       timeSignatures: state.timeSignatures,
       markers: state.markers,
+      metadata: {
+        ...(mediaTitle.value.trim() ? { title: mediaTitle.value.trim() } : {}),
+        ...(mediaArtist.value.trim() ? { artist: mediaArtist.value.trim() } : {}),
+      },
     });
     for (const url of previousDemoUrls) URL.revokeObjectURL(url);
     await pending;
@@ -236,6 +279,18 @@ rewindButton.addEventListener("click", () => mixer.rewind());
 seekInput.addEventListener("input", () => mixer.seek(Number(seekInput.value) / 100 * mixer.snapshot().duration));
 metronomeEnabled.addEventListener("change", () => mixer.setMetronomeEnabled(metronomeEnabled.checked));
 countInEnabled.addEventListener("change", () => mixer.setCountInEnabled(countInEnabled.checked));
+compoundMeter.addEventListener("change", () => mixer.setCompoundMeter(compoundMeter.checked));
+showWaveforms.addEventListener("change", () => render(mixer.snapshot()));
+showTimelineMarkers.addEventListener("change", () => render(mixer.snapshot()));
+mediaControls.addEventListener("change", () => {
+  try {
+    mixer.setMediaSessionControls(mediaControls.checked);
+    errorMessage.textContent = "";
+  } catch (error) {
+    mediaControls.checked = false;
+    errorMessage.textContent = error instanceof Error ? error.message : String(error);
+  }
+});
 metronomeSound.addEventListener("change", () => {
   if (!isMetronomeSound(metronomeSound.value)) throw new Error("Unknown metronome sound.");
   mixer.setMetronomeSound(metronomeSound.value);

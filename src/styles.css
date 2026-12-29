@@ -81,8 +81,31 @@ button:disabled {
   gap: 1rem;
 }
 
-#seek {
+.seek-container {
   flex: 1;
+  min-width: 0;
+}
+
+#seek {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+#timeline-markers:not([hidden]) {
+  position: relative;
+  height: 1.5rem;
+  margin: 0 0.5rem;
+}
+
+.timeline-marker {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  padding: 0 0.25rem;
+  border: 0;
+  background: transparent;
+  color: #3763a5;
+  font-weight: bold;
 }
 
 .metronome-controls {
@@ -114,6 +137,13 @@ button:disabled {
 
 .track input[type="range"] {
   width: 100%;
+}
+
+.waveform {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 56px;
+  background: #edf1f7;
 }
 
 @media (max-width: 600px) {

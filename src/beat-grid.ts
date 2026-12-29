@@ -24,7 +24,7 @@ const BAR_TOLERANCE = 0.01;
 export class BeatGrid {
   private constructor(private segments: Segment[]) {}
 
-  static create(tempos: Record<number, number>, signatures: Record<number, string>): BeatGrid | null {
+  static create(tempos: Record<number, number>, signatures: Record<number, string>, compoundMeter = false): BeatGrid | null {
     // Object keys that are not integers (e.g. "1.5") are not enumerated in numeric order.
     const tempoList = Object.entries(tempos)
       .map(([time, value]) => ({ time: Number(time), value }))
@@ -44,14 +44,15 @@ export class BeatGrid {
     for (const time of times) {
       const tempo = tempoList.filter((entry) => entry.time <= time).at(-1) ?? tempoList[0];
       const signature = signatureList.filter((entry) => entry.time <= time).at(-1) ?? signatureList[0];
-      const beatDuration = (tempo.value / 1_000_000) * 4 / signature.denominator;
+      const grouped = compoundMeter && signature.denominator === 8 && signature.numerator % 3 === 0;
+      const beatDuration = (tempo.value / 1_000_000) * 4 / signature.denominator * (grouped ? 3 : 1);
       const segment: Segment = {
         start: time,
         end: Infinity,
         anchorTime: time,
         anchorBeat: 0,
         beatDuration,
-        beatsPerBar: signature.numerator,
+        beatsPerBar: signature.numerator / (grouped ? 3 : 1),
       };
       const previous = segments.at(-1);
       if (!previous) {
