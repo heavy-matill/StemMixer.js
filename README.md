@@ -1,6 +1,6 @@
 # StemMixer.js
 
-A standalone, framework-free TypeScript demo for loading, mixing, seeking, muting, panning, and metronome-counting audio tracks in the browser.
+A standalone, framework-free TypeScript package for loading, mixing, seeking, muting, panning, and metronome-counting audio tracks in the browser.
 
 ## Run the demo
 
@@ -97,6 +97,20 @@ mixer.setCompoundMeter(true); // group 3/8, 6/8, 9/8, 12/8, etc. in threes
 Tempo values are microseconds per quarter note, matching MIDI tempo conventions.
 A tempo change keeps the current beat phase; a time signature change starts a new bar.
 Compound grouping is off by default and affects both playback clicks and the next count-in.
+
+## Playback sources
+
+The same transport, metronome, count-in, markers and styled controls can drive a sound generator
+other than audio stems, such as a MIDI synthesizer. Implement `PlaybackSource` (`duration`,
+`trackNames`, `start(offset, when, rate)`, `stop()`, `setTrackGain`, `setTrackPan`) using
+`mixer.context`, then:
+
+```ts
+mixer.loadSource(source, "Song name", { tempos, timeSignatures, markers });
+mixer.setPlaybackRate(0.75); // sources only; tempo maps stay in song seconds
+```
+
+`setTrackSolo(index, true)` silences all tracks that are not soloed, for stems and sources.
 
 ## Timing
 

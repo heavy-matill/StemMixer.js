@@ -40,6 +40,7 @@ function addMarkerLabel(marker: HTMLButtonElement, name: string): void {
 
 interface TrackControls {
   enabled: HTMLInputElement;
+  solo: HTMLInputElement;
   gain: HTMLInputElement;
   pan: HTMLInputElement;
 }
@@ -158,6 +159,11 @@ export function mountStyledControls(
         const enabled = element("input", "");
         enabled.type = "checkbox";
         enabledLabel.append(enabled, ` ${name}`);
+        const soloLabel = element("label", "sm-controls__toggle");
+        const solo = element("input", "");
+        solo.type = "checkbox";
+        soloLabel.append(solo, " Solo");
+        solo.setAttribute("aria-label", `Solo ${name}`);
         const gainLabel = element("label", "sm-controls__field", `Volume: ${name}`);
         const gain = element("input", "");
         gain.type = "range";
@@ -173,16 +179,19 @@ export function mountStyledControls(
         pan.step = "5";
         panLabel.append(pan);
         enabled.addEventListener("change", () => mixer.setTrackMuted(index, !enabled.checked));
+        solo.addEventListener("change", () => mixer.setTrackSolo(index, solo.checked));
         gain.addEventListener("input", () => mixer.setTrackGain(index, Number(gain.value)));
         pan.addEventListener("input", () => mixer.setTrackPan(index, Number(pan.value)));
-        row.append(enabledLabel, gainLabel, panLabel);
+        row.append(enabledLabel, soloLabel, gainLabel, panLabel);
         trackList.append(row);
-        return { enabled, gain, pan };
+        return { enabled, solo, gain, pan };
       });
     }
-    trackControls.forEach(({ enabled, gain, pan }, index) => {
+    trackControls.forEach(({ enabled, solo, gain, pan }, index) => {
       enabled.checked = !state.mutes[index];
       enabled.disabled = !ready;
+      solo.checked = state.solos[index];
+      solo.disabled = !ready;
       gain.disabled = !ready || state.mutes[index];
       pan.disabled = !ready || state.mutes[index];
       gain.value = String(state.gains[index]);

@@ -44,7 +44,7 @@ function find(root, predicate) {
 
 function state(overrides = {}) {
   return {
-    sourceId: "", urls: [], names: [], gains: [], pans: [], mutes: [],
+    sourceId: "", urls: [], names: [], gains: [], pans: [], mutes: [], solos: [],
     duration: 0, playTime: 0, progress: 0, loadingProgress: 0,
     playing: false, markers: {}, metronomeEnabled: true, countInEnabled: true,
     metronomeGain: 1, ...overrides,
@@ -96,11 +96,11 @@ test("styled controls follow the mixer, forward actions, and clean up", async ()
     byLabel("Song position").dispatch("input");
     byLabel("Play").dispatch("click");
     const track = byClass("sm-controls__track");
-    assert.equal(track.children[1].textContent, "Volume: Drums");
+    assert.equal(track.children[2].textContent, "Volume: Drums");
     track.children[0].children[0].checked = false;
     track.children[0].children[0].dispatch("change");
-    track.children[1].children[0].value = "1.5";
-    track.children[1].children[0].dispatch("input");
+    track.children[2].children[0].value = "1.5";
+    track.children[2].children[0].dispatch("input");
     assert.deepEqual(calls, [["seek", 5], ["seek", 7], ["play"], ["mute", 0, true], ["gain", 0, 1.5]]);
 
     mixer.play = async () => { throw new Error("Playback blocked"); };
@@ -110,13 +110,13 @@ test("styled controls follow the mixer, forward actions, and clean up", async ()
 
     update({ playing: true, mutes: [true] });
     assert.equal(byLabel("Pause").title, "Pause");
-    assert.equal(track.children[1].children[0].disabled, true);
+    assert.equal(track.children[2].children[0].disabled, true);
     byLabel("Pause").dispatch("click");
     assert.deepEqual(calls.at(-1), ["pause"]);
 
     update({ urls: ["b.wav"], names: ["B"] });
     assert.equal(byClass("sm-controls__tracks").children.length, 1);
-    assert.equal(byClass("sm-controls__track").children[1].textContent, "Volume: B");
+    assert.equal(byClass("sm-controls__track").children[2].textContent, "Volume: B");
 
     update({ markers: { 0: "A", 1: "B: Verse", 2: "C2", 3: "\u2316 Coda", 4: "Intro" } });
     const markers = byClass("sm-controls__markers").children;

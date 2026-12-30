@@ -125,6 +125,53 @@ test("synthesizes timed, accented clicks and cancels them when disabled", async 
   }
 });
 
+test("playback sources follow solo, mute and playback rate", async () => {
+  const originals = {
+    AudioContext: globalThis.AudioContext,
+    window: globalThis.window,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  };
+  globalThis.AudioContext = ContextMock;
+  globalThis.window = { setInterval, clearInterval };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  const mixer = new AudioMixer();
+  const starts = [];
+  const gains = [];
+  const source = {
+    duration: 20,
+    trackNames: ["Trumpet", "Bass"],
+    start(offset, when, rate) { starts.push({ offset, when, rate }); },
+    stop() {},
+    setTrackGain(index, gain) { gains[index] = gain; },
+    setTrackPan() {},
+  };
+  try {
+    mixer.loadSource(source, "Score", { tempos: { 0: 500000 }, timeSignatures: { 0: "4/4" } });
+    mixer.setTrackSolo(1, true);
+    assert.deepEqual(gains, [0, 1]);
+    mixer.setTrackMuted(1, true);
+    assert.deepEqual(gains, [0, 0]);
+    mixer.setTrackSolo(1, false);
+    assert.deepEqual(gains, [1, 0]);
+
+    mixer.setPlaybackRate(0.5);
+    await mixer.play();
+    // Two bars at 120 BPM last 4 s, or 8 s at half speed.
+    assert.ok(Math.abs(starts[0].when - 18.05) < 1e-9);
+    assert.equal(starts[0].rate, 0.5);
+    mixer.context.currentTime = starts[0].when + 4;
+    mixer.setPlaybackRate(2);
+    assert.equal(starts[1].rate, 2);
+    assert.ok(Math.abs(starts[1].offset - 2) < 1e-9);
+    assert.ok(Math.abs(starts[1].when - mixer.context.currentTime - 0.05) < 1e-9, "no count-in on rate change");
+  } finally {
+    mixer.destroy();
+    Object.assign(globalThis, originals);
+  }
+});
+
 test("compound meter groups eighth notes only when enabled", () => {
   const tempos = { 0: 500000 };
   const signatures = { 0: "6/8", 3: "4/4" };

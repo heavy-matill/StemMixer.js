@@ -36,6 +36,28 @@ export interface MixerOptions {
   mediaSessionControls?: boolean;
 }
 
+/** Sound generator other than decoded stems, such as a MIDI synthesizer, driven by the mixer transport. */
+export interface PlaybackSource {
+  /** Song length in seconds at normal speed. */
+  readonly duration: number;
+  readonly trackNames: readonly string[];
+  /** Play from song position `offset` once the mixer's AudioContext clock reaches `when`. */
+  start(offset: number, when: number, rate: number): void;
+  /** Silence the source and cancel a pending start. */
+  stop(): void;
+  /** Effective level including mute and solo; 0 is silent, 1 is unchanged. */
+  setTrackGain(index: number, gain: number): void;
+  /** From -1 (left) to 1 (right). */
+  setTrackPan(index: number, pan: number): void;
+}
+
+export interface SongMaps {
+  markers?: MarkerMap;
+  tempos?: TempoMap;
+  timeSignatures?: TimeSignatureMap;
+  metadata?: MediaMetadataInit;
+}
+
 export interface MixerState {
   sourceId: string;
   urls: string[];
@@ -43,6 +65,8 @@ export interface MixerState {
   gains: number[];
   pans: number[];
   mutes: boolean[];
+  solos: boolean[];
+  playbackRate: number;
   duration: number;
   playTime: number;
   progress: number;
@@ -83,6 +107,7 @@ export class AudioMixer {
   readonly context: AudioContext;
   private state: MixerState;
   private tracks: Track[] = [];
+  private source: PlaybackSource | null = null;
   private listeners = new Set<Listener>();
   private startedAtContextTime = 0;
   private pausedAt = 0;
@@ -114,6 +139,8 @@ export class AudioMixer {
       gains: [],
       pans: [],
       mutes: [],
+      solos: [],
+      playbackRate: 1,
       duration: 0,
       playTime: 0,
       progress: 0,
@@ -149,11 +176,8 @@ export class AudioMixer {
     for (const listener of this.listeners) listener(snapshot);
   }
 
-  async load(
-    urls: string[],
-    sourceId = "",
-    maps: { markers?: MarkerMap; tempos?: TempoMap; timeSignatures?: TimeSignatureMap; metadata?: MediaMetadataInit } = {}
-  ): Promise<void> {
+  /** Stops playback and replaces whatever is loaded with an empty set of tracks. */
+  private reset(urls: string[], names: string[], sourceId: string, maps: SongMaps): AbortController {
     this.loading?.abort();
     const loading = new AbortController();
     this.loading = loading;
@@ -164,14 +188,16 @@ export class AudioMixer {
       track.pan.disconnect();
     }
     this.tracks = [];
+    this.source = null;
     this.state = {
       ...this.state,
       sourceId,
-      urls: [...urls],
-      names: this.createNames(urls),
-      gains: urls.map(() => 1),
-      pans: urls.map(() => 0),
-      mutes: urls.map(() => false),
+      urls,
+      names,
+      gains: names.map(() => 1),
+      pans: names.map(() => 0),
+      mutes: names.map(() => false),
+      solos: names.map(() => false),
       duration: 0,
       playTime: 0,
       progress: 0,
@@ -183,6 +209,27 @@ export class AudioMixer {
       playing: false,
     };
     this.rebuildBeatGrid();
+    return loading;
+  }
+
+  /** Use a playback source instead of audio stems. The playback rate is kept. */
+  loadSource(source: PlaybackSource, sourceId = "", maps: SongMaps = {}): void {
+    this.reset([], [...source.trackNames], sourceId, maps);
+    this.source = source;
+    source.trackNames.forEach((_, index) => {
+      source.setTrackGain(index, 1);
+      source.setTrackPan(index, 0);
+    });
+    this.state.loadingProgress = 1;
+    this.state.duration = source.duration;
+    this.updateMediaMetadata();
+    if (this.mediaSessionControls) this.registerMediaSessionControls();
+    this.emit();
+  }
+
+  async load(urls: string[], sourceId = "", maps: SongMaps = {}): Promise<void> {
+    const loading = this.reset([...urls], this.createNames(urls), sourceId, maps);
+    this.state.playbackRate = 1;
     this.emit();
 
     let loaded = 0;
@@ -213,7 +260,7 @@ export class AudioMixer {
       const pan = this.context.createStereoPanner();
       gain.connect(pan);
       pan.connect(this.master);
-      gain.gain.value = this.state.mutes[index] ? 0 : this.state.gains[index];
+      gain.gain.value = this.trackLevel(index);
       pan.pan.value = this.state.pans[index] / 90;
       return { url: urls[index], buffer, gain, pan, source: null };
     });
@@ -271,6 +318,7 @@ export class AudioMixer {
     if (index < 0 || index >= this.state.pans.length) return;
     this.state.pans[index] = pan;
     this.tracks[index]?.pan.pan.setTargetAtTime(pan / 90, this.context.currentTime, SMOOTHING);
+    this.source?.setTrackPan(index, pan / 90);
     this.emit();
   }
 
@@ -281,9 +329,37 @@ export class AudioMixer {
     this.emit();
   }
 
+  /** While any track is soloed, only soloed tracks sound. Mute wins over solo. */
+  setTrackSolo(index: number, solo: boolean): void {
+    if (index < 0 || index >= this.state.solos.length) return;
+    this.state.solos[index] = solo;
+    this.state.solos.forEach((_, track) => this.applyTrackGain(track));
+    this.emit();
+  }
+
+  private trackLevel(index: number): number {
+    const { mutes, solos, gains } = this.state;
+    return mutes[index] || (solos.includes(true) && !solos[index]) ? 0 : gains[index];
+  }
+
   private applyTrackGain(index: number): void {
-    const gain = this.state.mutes[index] ? 0 : this.state.gains[index];
+    const gain = this.trackLevel(index);
     this.tracks[index]?.gain.gain.setTargetAtTime(gain, this.context.currentTime, SMOOTHING);
+    this.source?.setTrackGain(index, gain);
+  }
+
+  /** Speed factor without pitch change. Only playback sources support values other than 1. */
+  setPlaybackRate(rate: number): void {
+    if (!Number.isFinite(rate) || rate <= 0) throw new RangeError("Playback rate must be a positive number.");
+    if (this.tracks.length && rate !== 1) throw new Error("Audio stems do not support changing the playback rate.");
+    if (rate === this.state.playbackRate) return;
+    const position = this.state.playing ? this.songPosition() : null;
+    if (position !== null) this.halt();
+    this.state.playbackRate = rate;
+    this.emit();
+    if (position !== null) {
+      void this.play(position, false).catch((error: unknown) => console.error("Changing the playback rate failed:", error));
+    }
   }
 
   setMetronomeEnabled(enabled: boolean): void {
@@ -328,8 +404,8 @@ export class AudioMixer {
     if (!enabled) this.unregisterMediaSessionControls();
   }
 
-  async play(offset = this.pausedAt): Promise<void> {
-    if (!this.tracks.length) return;
+  async play(offset = this.pausedAt, allowCountIn = true): Promise<void> {
+    if (!this.tracks.length && !this.source) return;
     const transportId = ++this.transportId;
     if (this.context.state !== "running") {
       await this.context.resume();
@@ -341,16 +417,16 @@ export class AudioMixer {
     this.startOffset = position < this.state.duration ? position : 0;
     this.pausedAt = this.startOffset;
 
-    const countIn = this.state.metronomeEnabled && this.state.countInEnabled
+    const countIn = allowCountIn && this.state.metronomeEnabled && this.state.countInEnabled
       ? this.beatGrid?.countIn(this.startOffset, COUNT_IN_BARS) ?? []
       : [];
-    const countInDuration = countIn.length ? this.startOffset - countIn[0].time : 0;
+    const countInDuration = countIn.length ? (this.startOffset - countIn[0].time) / this.state.playbackRate : 0;
     const startAt = this.context.currentTime + START_DELAY + countInDuration;
 
-    // Everything is queued on the audio clock: song position p plays at startedAtContextTime + p.
-    this.startedAtContextTime = startAt - this.startOffset;
+    // Everything is queued on the audio clock: song position p plays at contextTime(p).
+    this.startedAtContextTime = startAt - this.startOffset / this.state.playbackRate;
     this.startSources(this.startOffset, startAt);
-    for (const beat of countIn) this.click(beat.accent, this.startedAtContextTime + beat.time);
+    for (const beat of countIn) this.click(beat.accent, this.contextTime(beat.time));
     this.scheduledUntil = this.startOffset;
 
     this.state.started = true;
@@ -415,6 +491,7 @@ export class AudioMixer {
   }
 
   private startSources(offset: number, when: number): void {
+    this.source?.start(offset, when, this.state.playbackRate);
     for (const track of this.tracks) {
       // A stem shorter than the song may already be over.
       if (offset >= track.buffer.duration) continue;
@@ -427,6 +504,7 @@ export class AudioMixer {
   }
 
   private stopSources(): void {
+    this.source?.stop();
     for (const track of this.tracks) {
       if (track.source) {
         track.source.stop();
@@ -448,8 +526,15 @@ export class AudioMixer {
 
   /** Current song position; holds at the start offset during the count-in. */
   private songPosition(): number {
-    const position = this.context.currentTime - this.startedAtContextTime;
-    return Math.min(Math.max(position, this.startOffset), this.state.duration);
+    return Math.min(Math.max(this.elapsedPosition(), this.startOffset), this.state.duration);
+  }
+
+  private elapsedPosition(): number {
+    return (this.context.currentTime - this.startedAtContextTime) * this.state.playbackRate;
+  }
+
+  private contextTime(position: number): number {
+    return this.startedAtContextTime + position / this.state.playbackRate;
   }
 
   // Runs on a timer rather than animation frames so it keeps working in background tabs.
@@ -481,12 +566,12 @@ export class AudioMixer {
 
   private scheduleClicks(): void {
     if (!this.state.playing || !this.state.metronomeEnabled || !this.beatGrid) return;
-    const now = this.context.currentTime - this.startedAtContextTime;
+    const now = this.elapsedPosition();
     const from = Math.max(this.scheduledUntil, now);
-    const to = Math.min(now + SCHEDULE_AHEAD, this.state.duration);
+    const to = Math.min(now + SCHEDULE_AHEAD * this.state.playbackRate, this.state.duration);
     if (to <= from) return;
     for (const beat of this.beatGrid.beatsBetween(from, to)) {
-      this.click(beat.accent, this.startedAtContextTime + beat.time);
+      this.click(beat.accent, this.contextTime(beat.time));
     }
     this.scheduledUntil = to;
   }
@@ -494,9 +579,9 @@ export class AudioMixer {
   /** Replaces the queued song clicks; count-in clicks are left alone unless the metronome is off. */
   private rescheduleClicks(): void {
     if (!this.state.playing) return;
-    const songStart = this.startedAtContextTime + this.startOffset;
+    const songStart = this.contextTime(this.startOffset);
     this.cancelClicks(this.state.metronomeEnabled ? Math.max(songStart, this.context.currentTime) : 0);
-    this.scheduledUntil = Math.max(this.startOffset, this.context.currentTime - this.startedAtContextTime);
+    this.scheduledUntil = Math.max(this.startOffset, this.elapsedPosition());
     this.scheduleClicks();
   }
 
@@ -563,7 +648,7 @@ export class AudioMixer {
       navigator.mediaSession.setPositionState({
         duration: this.state.duration,
         position: Math.min(this.pausedAt, this.state.duration),
-        playbackRate: 1,
+        playbackRate: this.state.playbackRate,
       });
     }
   }
