@@ -2,7 +2,7 @@
 
 A standalone, framework-free TypeScript demo for loading, mixing, seeking, muting, panning, and metronome-counting audio tracks in the browser.
 
-## Run
+## Run the demo
 
 ```bash
 npm install
@@ -28,10 +28,16 @@ and mix panel alongside the standard controls.
 
 Run `npm test` for the automated tests.
 
+## Package
+
+The package is ESM-only. Once published, install it with `npm install stemmixer.js`.
+For local development, `npm run build:lib` builds the library and type declarations;
+`npm pack` also runs this build automatically.
+
 ## API
 
 ```ts
-import { AudioMixer } from "./src/audio-mixer";
+import { AudioMixer } from "stemmixer.js";
 
 const mixer = new AudioMixer();
 await mixer.load([
@@ -51,8 +57,8 @@ mixer.pause();
 The framework-free styled controls are optional and can be mounted on any element:
 
 ```ts
-import { mountStyledControls } from "./src/styled-controls";
-import "./src/styled-controls.css";
+import { mountStyledControls } from "stemmixer.js";
+import "stemmixer.js/styled-controls.css";
 
 const unmount = mountStyledControls(document.getElementById("player")!, mixer);
 // Later: unmount(); // Removes the view and its mixer subscription, without stopping playback.

@@ -2,11 +2,31 @@
   "name": "stemmixer.js",
   "version": "1.0.0",
   "license": "MIT",
-  "private": true,
   "type": "module",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./styled-controls.css": {
+      "types": "./lib/styled-controls-css.d.ts",
+      "default": "./lib/styled-controls.css"
+    }
+  },
+  "files": [
+    "lib",
+    "THIRD_PARTY_NOTICES"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.build.json",
+    "prepack": "npm run build:lib",
     "test": "node --test",
     "preview": "vite preview"
   },

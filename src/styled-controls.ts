@@ -1,4 +1,4 @@
-import type { AudioMixer, MixerState } from "./audio-mixer";
+import type { AudioMixer, MixerState } from "./audio-mixer.js";
 
 function formatTime(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
