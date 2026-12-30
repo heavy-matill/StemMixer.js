@@ -102,3 +102,7 @@ files are required. Changing the sound also updates clicks already queued for th
 
 Stems must share the same start point in their audio files. Lossy encoders can add leading silence,
 so export all stems of a song with the same format and encoder settings.
+
+## License
+
+MIT. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES).
