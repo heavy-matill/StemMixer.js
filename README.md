@@ -4,6 +4,8 @@ A standalone, framework-free TypeScript package for loading, mixing, seeking, mu
 
 ## Run the demo
 
+Try the [online demo](https://heavy-matill.github.io/StemMixer.js/), or run it locally:
+
 ```bash
 npm install
 npm run dev
@@ -27,6 +29,14 @@ Select **Show styled controls** to add the optional compact transport, timeline 
 and mix panel alongside the standard controls.
 
 Run `npm test` for the automated tests.
+
+### Deploy the demo
+
+In the repository's **Settings → Pages**, select **GitHub Actions** as the build and
+deployment source. The Pages workflow tests and builds the demo for pull requests to
+`master`, and deploys it after pushes to `master`. It can also be run manually from the
+Actions tab on `master`. The build uses relative asset paths so it works under a repository
+subpath and on other static hosts.
 
 ## Package
 
