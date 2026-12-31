@@ -172,6 +172,140 @@ test("playback sources follow solo, mute and playback rate", async () => {
   }
 });
 
+test("loops stems and metronome on the audio clock and cleans up", async () => {
+  const originals = {
+    AudioContext: globalThis.AudioContext, fetch: globalThis.fetch, window: globalThis.window,
+    requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  };
+  let tick;
+  globalThis.AudioContext = ContextMock;
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+  globalThis.window = { setInterval(callback) { tick = callback; return 1; }, clearInterval() { tick = null; } };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  const mixer = new AudioMixer({ countInEnabled: false });
+  try {
+    await mixer.load(["track.wav"], "", { tempos: { 0: 500000 }, timeSignatures: { 0: "4/4" } });
+    assert.throws(() => mixer.setLoop({ start: 3, end: 3 }), RangeError);
+    assert.throws(() => mixer.setLoop({ start: NaN, end: 4 }), RangeError);
+    assert.throws(() => mixer.setLoop({ start: 0, end: 9 }), RangeError);
+    mixer.setLoop({ start: 1, end: 3 });
+    const snapshot = mixer.snapshot();
+    snapshot.loop.start = 7;
+    assert.equal(mixer.snapshot().loop.start, 1);
+    await mixer.play();
+    const source = mixer.context.sources.at(-1);
+    assert.equal(source.offset, 1);
+    assert.equal(source.loop, true);
+    assert.equal(source.loopStart, 1);
+    assert.equal(source.loopEnd, 3);
+    const start = source.startTime;
+    mixer.context.currentTime = start + 2.3;
+    tick();
+    mixer.pause();
+    assert.ok(Math.abs(mixer.snapshot().playTime - 1.3) < 1e-8);
+    assert.ok(source.stopped);
+    assert.equal(tick, null);
+    await mixer.play();
+    mixer.setLoop(null);
+    assert.equal(mixer.context.sources.at(-1).loop, undefined);
+    mixer.destroy();
+    assert.equal(tick, null);
+  } finally {
+    mixer.destroy();
+    Object.assign(globalThis, originals);
+  }
+});
+
+test("looped clicks follow repeated song beats without repeating the count-in", async () => {
+  const originals = {
+    AudioContext: globalThis.AudioContext, fetch: globalThis.fetch, window: globalThis.window,
+    requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  };
+  let tick;
+  globalThis.AudioContext = ContextMock;
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+  globalThis.window = { setInterval(callback) { tick = callback; return 1; }, clearInterval() { tick = null; } };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  const mixer = new AudioMixer({ countInEnabled: false });
+  try {
+    await mixer.load(["track.wav"], "", { tempos: { 0: 500000 }, timeSignatures: { 0: "4/4" } });
+    mixer.setLoop({ start: 1, end: 2 });
+    await mixer.play();
+    const start = mixer.context.sources.at(-1).startTime;
+    mixer.context.currentTime = start + 0.9;
+    tick();
+    const times = mixer.context.oscillators.map((click) => Number((click.startTime - start).toFixed(3)));
+    assert.deepEqual(times, [0, 0.5, 1, 1.5, 2]);
+  } finally {
+    mixer.destroy();
+    Object.assign(globalThis, originals);
+  }
+});
+
+test("short stems preserve silence until the end of each passage", async () => {
+  const originals = { AudioContext: globalThis.AudioContext, fetch: globalThis.fetch, window: globalThis.window,
+    requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame };
+  globalThis.AudioContext = ContextMock;
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+  globalThis.window = { setInterval, clearInterval };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  const mixer = new AudioMixer({ metronomeEnabled: false });
+  const samples = new Float32Array([1, 2, 3, 4]);
+  let count = 0;
+  mixer.context.decodeAudioData = async () => ++count === 1
+    ? { duration: 2, sampleRate: 2, numberOfChannels: 1, getChannelData: () => samples }
+    : { duration: 8 };
+  mixer.context.createBuffer = (channels, length, sampleRate) => {
+    const data = new Float32Array(length);
+    return { numberOfChannels: channels, length, sampleRate, data,
+      copyToChannel(input) { data.set(input); } };
+  };
+  try {
+    await mixer.load(["short.wav", "long.wav"]);
+    mixer.setLoop({ start: 1, end: 3 });
+    await mixer.play(2.5);
+    const short = mixer.context.sources[0];
+    assert.equal(short.offset, 2.5);
+    assert.deepEqual([...short.buffer.data], [1, 2, 3, 4, 0, 0]);
+    assert.equal(short.loopEnd, 3);
+  } finally {
+    mixer.destroy();
+    Object.assign(globalThis, originals);
+  }
+});
+
+test("unsupported playback sources reject loops and compatible sources receive them", async () => {
+  const originals = { AudioContext: globalThis.AudioContext, window: globalThis.window,
+    requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame };
+  globalThis.AudioContext = ContextMock;
+  globalThis.window = { setInterval, clearInterval };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  const mixer = new AudioMixer({ metronomeEnabled: false });
+  const source = { duration: 10, trackNames: [], start() {}, stop() {}, setTrackGain() {}, setTrackPan() {} };
+  try {
+    mixer.loadSource(source);
+    assert.throws(() => mixer.setLoop({ start: 1, end: 2 }), /does not support/);
+    const loops = [];
+    source.setLoop = (loop) => loops.push(loop);
+    mixer.setLoop({ start: 1, end: 2 });
+    await mixer.play();
+    mixer.context.currentTime += 1.8;
+    mixer.pause();
+    assert.ok(Math.abs(mixer.snapshot().playTime - 1.75) < 1e-8);
+    mixer.setLoop(null);
+    assert.deepEqual(loops, [{ start: 1, end: 2 }, null]);
+    mixer.loadSource(source);
+    assert.equal(mixer.snapshot().loop, null);
+  } finally {
+    mixer.destroy();
+    Object.assign(globalThis, originals);
+  }
+});
+
 test("compound meter groups eighth notes only when enabled", () => {
   const tempos = { 0: 500000 };
   const signatures = { 0: "6/8", 3: "4/4" };

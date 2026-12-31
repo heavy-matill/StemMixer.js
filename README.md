@@ -81,6 +81,19 @@ Marker badges show short rehearsal labels such as `A`, `A: Verse`, or `B1` (with
 subscripted), and leading Unicode symbols. Other marker names retain their full text in the
 tooltip and accessible label.
 
+The mixer panel can repeat a passage: enter its start and end in seconds or capture the current
+position at each boundary, then choose **Repeat passage**. **Stop repeating** clears it.
+Alternatively:
+
+```ts
+mixer.setLoop({ start: 12, end: 24 }); // song seconds, end exclusive
+mixer.setLoop(null);
+```
+
+The passage must lie within the song and be at least 0.1 seconds long. Play or seek outside it
+starts at its beginning. Changing a passage during playback restarts without a count-in; normal
+play can count in once, not on each repetition. Loading another song clears the passage.
+
 Waveform peaks can be requested on demand after loading:
 
 ```ts
@@ -121,6 +134,11 @@ mixer.setPlaybackRate(0.75); // sources only; tempo maps stay in song seconds
 ```
 
 `setTrackSolo(index, true)` silences all tracks that are not soloed, for stems and sources.
+Source implementations must additionally implement `setLoop(range | null)` to support looping:
+configure their own audio-clock-synchronized, end-exclusive repetition before the next `start`,
+and cancel it on `null`. The mixer rejects a loop for a source without this capability rather
+than using imprecise JavaScript-timer restarts. The source must maintain the same loop phase as
+the transport and metronome at every playback rate.
 
 ## Timing
 

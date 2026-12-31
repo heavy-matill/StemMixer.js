@@ -43,12 +43,20 @@ export interface PlaybackSource {
   readonly trackNames: readonly string[];
   /** Play from song position `offset` once the mixer's AudioContext clock reaches `when`. */
   start(offset: number, when: number, rate: number): void;
+  /** Configure audio-clock looping before start. Null disables looping. */
+  setLoop?(loop: LoopRange | null): void;
   /** Silence the source and cancel a pending start. */
   stop(): void;
   /** Effective level including mute and solo; 0 is silent, 1 is unchanged. */
   setTrackGain(index: number, gain: number): void;
   /** From -1 (left) to 1 (right). */
   setTrackPan(index: number, pan: number): void;
+}
+
+/** A half-open passage in song seconds at normal speed. */
+export interface LoopRange {
+  start: number;
+  end: number;
 }
 
 export interface SongMaps {
@@ -67,6 +75,7 @@ export interface MixerState {
   mutes: boolean[];
   solos: boolean[];
   playbackRate: number;
+  loop: LoopRange | null;
   duration: number;
   playTime: number;
   progress: number;
@@ -141,6 +150,7 @@ export class AudioMixer {
       mutes: [],
       solos: [],
       playbackRate: 1,
+      loop: null,
       duration: 0,
       playTime: 0,
       progress: 0,
@@ -168,7 +178,7 @@ export class AudioMixer {
   }
 
   snapshot(): MixerState {
-    return { ...this.state };
+    return { ...this.state, loop: this.state.loop && { ...this.state.loop } };
   }
 
   private emit(): void {
@@ -199,6 +209,7 @@ export class AudioMixer {
       mutes: names.map(() => false),
       solos: names.map(() => false),
       duration: 0,
+      loop: null,
       playTime: 0,
       progress: 0,
       loadingProgress: 0,
@@ -216,6 +227,7 @@ export class AudioMixer {
   loadSource(source: PlaybackSource, sourceId = "", maps: SongMaps = {}): void {
     this.reset([], [...source.trackNames], sourceId, maps);
     this.source = source;
+    source.setLoop?.(null);
     source.trackNames.forEach((_, index) => {
       source.setTrackGain(index, 1);
       source.setTrackPan(index, 0);
@@ -362,6 +374,27 @@ export class AudioMixer {
     }
   }
 
+  /** Repeat [start, end), or disable repetition with null. Changing it restarts without a count-in. */
+  setLoop(loop: LoopRange | null): void {
+    if (loop && (!Number.isFinite(loop.start) || !Number.isFinite(loop.end) ||
+      loop.start < 0 || loop.end > this.state.duration || loop.end - loop.start < 0.1)) {
+      throw new RangeError("Loop must be within the song and at least 0.1 seconds long.");
+    }
+    if (loop && this.source && !this.source.setLoop) {
+      throw new Error("This playback source does not support looping.");
+    }
+    const position = this.state.playing ? this.songPosition() : this.pausedAt;
+    const playing = this.state.playing;
+    if (playing) this.halt();
+    this.state.loop = loop && { ...loop };
+    this.source?.setLoop?.(loop && { ...loop });
+    this.pausedAt = loop && (position < loop.start || position >= loop.end) ? loop.start : position;
+    this.state.playTime = this.pausedAt;
+    this.state.progress = this.state.duration ? this.pausedAt / this.state.duration : 0;
+    this.emit();
+    if (playing) void this.play(this.pausedAt, false).catch((error: unknown) => console.error("Changing the loop failed:", error));
+  }
+
   setMetronomeEnabled(enabled: boolean): void {
     this.state.metronomeEnabled = enabled;
     this.rescheduleClicks();
@@ -413,7 +446,9 @@ export class AudioMixer {
     }
     this.halt();
 
-    const position = Math.min(Math.max(offset, 0), this.state.duration);
+    let position = Math.min(Math.max(offset, 0), this.state.duration);
+    const loop = this.state.loop;
+    if (loop && (position < loop.start || position >= loop.end)) position = loop.start;
     this.startOffset = position < this.state.duration ? position : 0;
     this.pausedAt = this.startOffset;
 
@@ -494,9 +529,23 @@ export class AudioMixer {
     this.source?.start(offset, when, this.state.playbackRate);
     for (const track of this.tracks) {
       // A stem shorter than the song may already be over.
-      if (offset >= track.buffer.duration) continue;
+      const loop = this.state.loop;
+      if (offset >= track.buffer.duration && (!loop || track.buffer.duration <= loop.start)) continue;
       const source = this.context.createBufferSource();
-      source.buffer = track.buffer;
+      let buffer = track.buffer;
+      if (loop && buffer.duration < loop.end) {
+        const padded = this.context.createBuffer(buffer.numberOfChannels, Math.ceil(loop.end * buffer.sampleRate), buffer.sampleRate);
+        for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+          padded.copyToChannel(buffer.getChannelData(channel), channel);
+        }
+        buffer = padded;
+      }
+      source.buffer = buffer;
+      if (loop) {
+        source.loop = true;
+        source.loopStart = loop.start;
+        source.loopEnd = loop.end;
+      }
       source.connect(track.gain);
       source.start(when, offset);
       track.source = source;
@@ -526,7 +575,10 @@ export class AudioMixer {
 
   /** Current song position; holds at the start offset during the count-in. */
   private songPosition(): number {
-    return Math.min(Math.max(this.elapsedPosition(), this.startOffset), this.state.duration);
+    const position = Math.max(this.elapsedPosition(), this.startOffset);
+    const loop = this.state.loop;
+    if (loop && position >= loop.end) return loop.start + (position - loop.end) % (loop.end - loop.start);
+    return Math.min(position, this.state.duration);
   }
 
   private elapsedPosition(): number {
@@ -568,10 +620,21 @@ export class AudioMixer {
     if (!this.state.playing || !this.state.metronomeEnabled || !this.beatGrid) return;
     const now = this.elapsedPosition();
     const from = Math.max(this.scheduledUntil, now);
-    const to = Math.min(now + SCHEDULE_AHEAD * this.state.playbackRate, this.state.duration);
+    const loop = this.state.loop;
+    const to = loop ? now + SCHEDULE_AHEAD * this.state.playbackRate
+      : Math.min(now + SCHEDULE_AHEAD * this.state.playbackRate, this.state.duration);
     if (to <= from) return;
-    for (const beat of this.beatGrid.beatsBetween(from, to)) {
-      this.click(beat.accent, this.contextTime(beat.time));
+    let cursor = from;
+    while (cursor < to) {
+      let cycle = loop && cursor >= loop.end
+        ? Math.floor((cursor - loop.start) / (loop.end - loop.start)) : 0;
+      if (loop && loop.end + cycle * (loop.end - loop.start) <= cursor) cycle++;
+      const shift = loop ? cycle * (loop.end - loop.start) : 0;
+      const end = loop ? Math.min(to, loop.end + shift) : to;
+      for (const beat of this.beatGrid.beatsBetween(cursor - shift, end - shift)) {
+        this.click(beat.accent, this.contextTime(beat.time + shift));
+      }
+      cursor = end;
     }
     this.scheduledUntil = to;
   }

@@ -101,7 +101,30 @@ export function mountStyledControls(
   metronomeGain.step = "0.05";
   metronomeGainLabel.append(metronomeGain);
   const trackList = element("div", "sm-controls__tracks");
-  panel.append(panelTitle, metronomeLabel, countInLabel, metronomeGainLabel, trackList);
+  const loopGroup = element("fieldset", "sm-controls__loop");
+  const loopTitle = element("legend", "", "Repeat passage");
+  const loopStartLabel = element("label", "sm-controls__field", "Start (seconds)");
+  const loopStart = element("input", "");
+  loopStart.type = "number";
+  loopStart.min = "0";
+  loopStart.step = "any";
+  loopStartLabel.append(loopStart);
+  const markStart = element("button", "", "Set start to current position");
+  markStart.type = "button";
+  const loopEndLabel = element("label", "sm-controls__field", "End (seconds)");
+  const loopEnd = element("input", "");
+  loopEnd.type = "number";
+  loopEnd.min = "0";
+  loopEnd.step = "any";
+  loopEndLabel.append(loopEnd);
+  const markEnd = element("button", "", "Set end to current position");
+  markEnd.type = "button";
+  const applyLoop = element("button", "", "Repeat passage");
+  applyLoop.type = "button";
+  const clearLoop = element("button", "", "Stop repeating");
+  clearLoop.type = "button";
+  loopGroup.append(loopTitle, loopStartLabel, markStart, loopEndLabel, markEnd, applyLoop, clearLoop);
+  panel.append(panelTitle, metronomeLabel, countInLabel, metronomeGainLabel, loopGroup, trackList);
   mix.append(mixSummary, panel);
   bar.append(transport, timeline, mix);
   const error = element("p", "sm-controls__error");
@@ -126,9 +149,31 @@ export function mountStyledControls(
   metronome.addEventListener("change", () => mixer.setMetronomeEnabled(metronome.checked));
   countIn.addEventListener("change", () => mixer.setCountInEnabled(countIn.checked));
   metronomeGain.addEventListener("input", () => mixer.setMetronomeGain(Number(metronomeGain.value)));
+  markStart.addEventListener("click", () => { loopStart.value = mixer.snapshot().playTime.toFixed(3); });
+  markEnd.addEventListener("click", () => { loopEnd.value = mixer.snapshot().playTime.toFixed(3); });
+  applyLoop.addEventListener("click", () => {
+    try {
+      if (!loopStart.value || !loopEnd.value) throw new RangeError("Choose both passage boundaries.");
+      mixer.setLoop({ start: Number(loopStart.value), end: Number(loopEnd.value) });
+      error.textContent = "";
+    } catch (reason) {
+      error.textContent = reason instanceof Error ? reason.message : String(reason);
+    }
+  });
+  clearLoop.addEventListener("click", () => { mixer.setLoop(null); error.textContent = ""; });
 
+  let wasReady = false;
   const unsubscribe = mixer.subscribe((state: MixerState) => {
     const ready = state.loadingProgress === 1 && state.duration > 0;
+    if (!ready && wasReady) {
+      loopStart.value = "";
+      loopEnd.value = "";
+    }
+    wasReady = ready;
+    loopStart.disabled = loopEnd.disabled = markStart.disabled = markEnd.disabled = applyLoop.disabled = !ready;
+    clearLoop.disabled = !ready || !state.loop;
+    applyLoop.setAttribute("aria-pressed", String(Boolean(state.loop)));
+    loopStart.max = loopEnd.max = String(state.duration);
     rewind.disabled = !ready;
     play.disabled = !ready;
     stop.disabled = !ready;

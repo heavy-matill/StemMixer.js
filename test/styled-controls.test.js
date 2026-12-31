@@ -72,6 +72,7 @@ test("styled controls follow the mixer, forward actions, and clean up", async ()
     setMetronomeEnabled(value) { calls.push(["metronome", value]); },
     setCountInEnabled(value) { calls.push(["count-in", value]); },
     setMetronomeGain(value) { calls.push(["click-gain", value]); },
+    setLoop(value) { calls.push(["loop", value]); },
   };
   const update = (values) => { current = state({ ...current, ...values }); listener(current); };
   try {
@@ -102,6 +103,14 @@ test("styled controls follow the mixer, forward actions, and clean up", async ()
     track.children[2].children[0].value = "1.5";
     track.children[2].children[0].dispatch("input");
     assert.deepEqual(calls, [["seek", 5], ["seek", 7], ["play"], ["mute", 0, true], ["gain", 0, 1.5]]);
+    const loop = byClass("sm-controls__loop");
+    loop.children[2].dispatch("click");
+    update({ playTime: 5 });
+    loop.children[4].dispatch("click");
+    loop.children[5].dispatch("click");
+    assert.deepEqual(calls.at(-1), ["loop", { start: 2, end: 5 }]);
+    loop.children[6].dispatch("click");
+    assert.deepEqual(calls.at(-1), ["loop", null]);
 
     mixer.play = async () => { throw new Error("Playback blocked"); };
     byLabel("Play").dispatch("click");
